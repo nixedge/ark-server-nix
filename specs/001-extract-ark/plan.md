@@ -1,0 +1,9 @@
+# Extraction plan
+
+Use disassembler/nix-templates#rust (revision0593952d), initialized with nix flake init: flake-parts/crane/fenix/treefmt. Keep the current single Rust crate to avoid mixing extraction with a library/API redesign. Move the production NixOS service and snapshot modules to this flake and expose a package option, explicit enable switch and generic defaults. Keep runtime credential paths and fixed ark account/state interfaces compatible. Export checks against the production module and package.
+
+Consumer integration adds a local flake input. Per the owner's latest instruction, this flake independently pins the latest nixos-26.11 revision c0e0185d28c3e3e945c9a937dc59cc1f7ea5c684, rather than following the network's older Nixpkgs input. Other network pins stay untouched. Explicit Valaam settings preserve the existing full-name map order, bolt/ark dataset root, AshmoreArk save base, sessions and launch arguments. Keep generic examples separate from private migration evidence. Old feature specs remain historical in the network repository; new project docs describe current behavior and verification limits.
+
+Validate unit/build/style checks and the real-ZFS/fresh-bootstrap and lifecycle VMs, then build Valaam and compare generated ARK configuration with its prior values. Remove duplicate network implementation only after successful replacement validation. Do not activate. Initial specification/implementation is in master per the bootstrap workflow; no synthetic commit or numbered branch is created. The owner's follow-up authorizes preparing the real initial implementation commit after checks; no remote creation or push is included.
+
+Constitution check: scoped source allowlist; no runtime/private data copied; no production stop; credentials stay runtime-only; all required independent and consumer checks included.
