@@ -27,6 +27,7 @@
         ../Cargo.lock
         ../Cargo.toml
         ../src
+        ../tests
       ];
     };
 
@@ -64,10 +65,32 @@
         });
 
       fmt = craneLib.cargoFmt {inherit src;};
+      web-clippy = craneLib.cargoClippy (commonArgs
+        // {
+          inherit cargoArtifacts;
+          cargoClippyExtraArgs = "--features web --all-targets -- --deny warnings";
+        });
     };
 
     packages = {
       default = config.packages.${crateInfo.pname};
+
+      ark-web = craneLib.buildPackage (commonArgs
+        // {
+          inherit cargoArtifacts;
+          pname = "ark-web";
+          meta = commonArgs.meta // {mainProgram = "ark-web";};
+          cargoExtraArgs = "--features web";
+          doCheck = true;
+          nativeBuildInputs = commonArgs.nativeBuildInputs ++ [pkgs.makeWrapper];
+          postInstall = ''
+            rm -f $out/bin/arkctl
+            for binary in ark-web ark-control; do
+              wrapProgram $out/bin/$binary \
+                --prefix PATH : ${lib.makeBinPath (with runtimePkgs; [coreutils systemd util-linux zfs])}
+            done
+          '';
+        });
 
       ${crateInfo.pname} = craneLib.buildPackage (commonArgs
         // {

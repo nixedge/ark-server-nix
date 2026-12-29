@@ -22,6 +22,12 @@
           pkg-config
           openssl
           zlib
+          elmPackages.elm
+          elmPackages.elm-format
+          elmPackages.elm-test
+          elm2nix
+          nodejs
+          playwright-driver
           config.treefmt.build.wrapper
         ];
       };

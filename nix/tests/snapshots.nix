@@ -25,8 +25,10 @@ pkgs.testers.runNixOSTest {
     services.ark = {
       enable = true;
       datasetRoot = "tank/ark";
+      web.enable = true;
     };
     system.stateVersion = "26.05";
+    environment.systemPackages = [pkgs.nodejs pkgs.curl];
     virtualisation.memorySize = 2048;
     virtualisation.emptyDiskImages = [2048];
     boot.supportedFilesystems = ["zfs"];
@@ -118,7 +120,9 @@ pkgs.testers.runNixOSTest {
 
     with subtest("restore retains newer snapshots and creates a safety point"):
         machine.succeed("zfs snapshot tank/ark/astraeos@old_world; echo changed > /srv/ark/astraeos/world.ark; echo extra > /srv/ark/astraeos/extra; zfs snapshot tank/ark/astraeos@new_world")
-        machine.succeed("echo old_world > /var/lib/ark-snapshots/astraeos/restore-request; systemctl start ark-restore-astraeos")
+        machine.wait_for_unit("ark-web.service")
+        machine.wait_until_succeeds("curl -sf http://127.0.0.1:8080/api/v1/status >/dev/null")
+        machine.succeed("node ${../../tests/fixtures/web-control.mjs} zfs")
         machine.succeed("grep -x original /srv/ark/astraeos/world.ark; test ! -e /srv/ark/astraeos/extra; test ! -e /var/lib/ark-snapshot-guards/astraeos/maintenance")
         names = machine.succeed("arkctl snapshots list astraeos")
         assert "old_world" in names and "new_world" in names and "arkctl_before_restore_" in names
@@ -155,8 +159,9 @@ pkgs.testers.runNixOSTest {
 
     with subtest("failed restore leaves maintenance guard visible to operator"):
         machine.succeed("mv /srv/ark/astraeos/world.ark /srv/ark/astraeos/world.tmp; zfs snapshot tank/ark/astraeos@broken; mv /srv/ark/astraeos/world.tmp /srv/ark/astraeos/world.ark")
-        machine.succeed("echo broken > /var/lib/ark-snapshots/astraeos/restore-request")
-        machine.fail("systemctl start ark-restore-astraeos")
+        machine.wait_for_unit("ark-web.service")
+        machine.wait_until_succeeds("curl -sf http://127.0.0.1:8080/api/v1/status >/dev/null")
+        machine.succeed("node ${../../tests/fixtures/web-control.mjs} zfs-failure")
         machine.succeed("test -e /var/lib/ark-snapshot-guards/astraeos/maintenance")
         assert "map is in snapshot maintenance" in machine.fail("su -s /bin/sh operator -c 'arkctl supervise astraeos' 2>&1")
         machine.fail("systemctl start ark-upgrade")

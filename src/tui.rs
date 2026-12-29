@@ -1,4 +1,4 @@
-use crate::{MAPS, Result, Status, inspect, map, memory_text, redact, snapshots, updates};
+use crate::{MAPS, Result, Status, inspect, map, memory_text, snapshots, updates};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
@@ -29,32 +29,7 @@ struct Snapshot {
     policies: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Action {
-    Start,
-    Stop,
-    Restart,
-    Check,
-    Upgrade,
-    Save,
-    Restore,
-}
-
-impl Action {
-    fn description(self) -> &'static str {
-        match self {
-            Self::Start => "start",
-            Self::Stop => "stop and save",
-            Self::Restart => "restart",
-            Self::Check => "check for updates",
-            Self::Upgrade => "stop ALL maps, update ARK, then start each map sequentially",
-            Self::Save => "save world",
-            Self::Restore => {
-                "stop this map, restore selected snapshot, then start if previously running"
-            }
-        }
-    }
-}
+use crate::operations::Action;
 
 struct App {
     admin: bool,
@@ -149,12 +124,12 @@ impl App {
     fn feedback(&mut self, feedback: Feedback) {
         match feedback.result {
             Ok(()) => {
-                if feedback.action != Action::Check || self.check_pending.is_some() {
+                if feedback.action != Action::CheckUpdates || self.check_pending.is_some() {
                     self.notice(format!("Queued {}", feedback.action.description()), Some(4));
                 }
             }
             Err(error) => {
-                if feedback.action == Action::Check {
+                if feedback.action == Action::CheckUpdates {
                     self.check_pending = None;
                     self.check_observed = false;
                 }
@@ -299,7 +274,7 @@ impl App {
             KeyCode::Char('w') if self.snapshot.workflow.is_empty() => {
                 Intent::Control(Action::Save)
             }
-            KeyCode::Char('c') => Intent::Control(Action::Check),
+            KeyCode::Char('c') => Intent::Control(Action::CheckUpdates),
             KeyCode::Char('s') if self.snapshot.workflow.is_empty() => {
                 Intent::Control(Action::Start)
             }
@@ -607,39 +582,7 @@ impl App {
     }
 }
 
-fn clean(line: &str) -> String {
-    redact(line)
-        .chars()
-        .filter(|c| !c.is_control() || *c == '\t')
-        .take(2000)
-        .collect()
-}
-
-fn journal(name: &str) -> Vec<String> {
-    Command::new("journalctl")
-        .args([
-            "-u",
-            &format!("ark-{name}.service"),
-            "-n",
-            "200",
-            "--no-pager",
-            "-o",
-            "cat",
-        ])
-        .env("SYSTEMD_COLORS", "0")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(clean)
-                .collect()
-        })
-        .unwrap_or_else(|| {
-            vec!["Journal unavailable; run as Sam or a journal-authorized user.".into()]
-        })
-}
+use crate::status::{clean, journal};
 
 fn service_status(name: &str) -> (bool, String) {
     let output = Command::new("systemctl")
@@ -772,17 +715,7 @@ fn queue(
     refresh: SyncSender<()>,
 ) {
     thread::spawn(move || {
-        let unit = match action {
-            Action::Check => "ark-update-check.service".into(),
-            Action::Upgrade => "ark-upgrade.service".into(),
-            Action::Save => format!("ark-save-{}.service", MAPS[selected]),
-            _ => format!("ark-{}.service", MAPS[selected]),
-        };
-        let verb = match action {
-            Action::Stop => "stop",
-            Action::Restart => "restart",
-            _ => "start",
-        };
+        let (verb, unit) = action.service(MAPS[selected]);
         let root = fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0);
         if !root {
             let _ = sender.send(Feedback {
@@ -857,7 +790,7 @@ pub fn run() -> Result<()> {
                     app.notice("Refreshing in background…", None);
                 }
                 Intent::Control(action) => {
-                    if action == Action::Check {
+                    if action == Action::CheckUpdates {
                         app.check_pending = Some(app.snapshot.update.checked);
                         app.check_observed = false;
                     }
@@ -909,7 +842,7 @@ mod tests {
         assert!(app.check_pending.is_none());
         assert!(app.message_deadline.is_some());
         app.feedback(Feedback {
-            action: Action::Check,
+            action: Action::CheckUpdates,
             result: Ok(()),
         });
         assert!(app.message.starts_with("Update check complete"));

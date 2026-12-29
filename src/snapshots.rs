@@ -55,7 +55,7 @@ impl Config {
         })
     }
 }
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
         && name != ".."
@@ -88,7 +88,7 @@ fn output(command: &mut Command) -> Result<String> {
 fn run(command: &mut Command) -> Result<()> {
     check(command.status()?, "snapshot operation")
 }
-fn lock(map: Map) -> Result<File> {
+pub(crate) fn control_lock(map: Map) -> Result<File> {
     root()?;
     fs::create_dir_all(state(map))?;
     fs::set_permissions(state(map), fs::Permissions::from_mode(0o700))?;
@@ -279,7 +279,7 @@ pub fn save_hook(map: Map) -> Result<()> {
     result
 }
 pub fn cycle(map: Map) -> Result<()> {
-    let _lock = lock(map)?;
+    let _lock = control_lock(map)?;
     guard(map)?;
     if !guard_dir(map)?.join("migrated").exists() {
         println!("{}: not migrated; skipping snapshots", map.name);
@@ -414,7 +414,7 @@ fn copy(source: &Path, target: &Path, verify: bool) -> Result<()> {
     Ok(())
 }
 pub fn migrate(map: Map) -> Result<()> {
-    let _lock = lock(map)?;
+    let _lock = control_lock(map)?;
     let _workflow = workflow_lock()?;
     let cfg = Config::load(map)?;
     let guards = guard_dir(map)?;
@@ -489,8 +489,15 @@ pub fn migrate(map: Map) -> Result<()> {
     finish(map, restart)
 }
 pub fn request_restore(map: Map, name: &str) -> Result<()> {
+    request_restore_mode(map, name, false)
+}
+#[cfg(feature = "web")]
+pub(crate) fn request_restore_wait(map: Map, name: &str) -> Result<()> {
+    request_restore_mode(map, name, true)
+}
+fn request_restore_mode(map: Map, name: &str, wait: bool) -> Result<()> {
     root()?;
-    let request_lock = lock(map)?;
+    let request_lock = control_lock(map)?;
     guard(map)?;
     if !valid_name(name) || !list(map)?.iter().any(|row| row.name == name) {
         return Err("snapshot is not present on this map".into());
@@ -509,18 +516,18 @@ pub fn request_restore(map: Map, name: &str) -> Result<()> {
     file.sync_all()?;
     drop(file);
     drop(request_lock);
-    let result = run(Command::new("systemctl").args([
-        "--no-block",
-        "start",
-        &format!("ark-restore-{}.service", map.name),
-    ]));
-    if result.is_err() {
+    let mut command = Command::new("systemctl");
+    if !wait {
+        command.arg("--no-block");
+    }
+    let result = run(command.args(["start", &format!("ark-restore-{}.service", map.name)]));
+    if result.is_err() && path.exists() {
         fs::remove_file(path)?;
     }
     result
 }
 pub fn restore(map: Map) -> Result<()> {
-    let _lock = lock(map)?;
+    let _lock = control_lock(map)?;
     let _workflow = workflow_lock()?;
     let path = state(map).join("restore-request");
     let name = fs::read_to_string(&path)?.trim().to_string();
@@ -557,7 +564,7 @@ pub fn dispatch(args: &[String]) -> Result<()> {
     let map = map(args.get(1).ok_or("missing map")?)?;
     match action.as_str() {
         "list" => { for row in list(map)? { println!("{}\t{}\t{}", row.name, row.created, row.used); } Ok(()) },
-        "save" => { let _lock = lock(map)?; save(map) },
+        "save" => { let _lock = control_lock(map)?; save(map) },
         "save-hook" => save_hook(map),
         "cycle" => cycle(map),
         "mount" => mount(map),
@@ -733,6 +740,46 @@ pub fn migrate_install(source: &Path) -> Result<()> {
         source.display()
     );
     Ok(())
+}
+
+#[cfg(feature = "web")]
+pub(crate) fn list_bounded(map: Map) -> Result<Vec<Entry>> {
+    let cfg = Config::load(map)?;
+    let program = zfs().get_program().to_string_lossy().into_owned();
+    let text = crate::status::bounded(
+        &program,
+        &[
+            "list",
+            "-Hpt",
+            "snapshot",
+            "-o",
+            "name,creation,used",
+            "-s",
+            "creation",
+            "-d",
+            "1",
+            &cfg.dataset,
+        ],
+        4,
+        1024 * 1024,
+    )?;
+    let prefix = format!("{}@", cfg.dataset);
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let cols = line.split('\t').collect::<Vec<_>>();
+        if cols.len() == 3
+            && let Some(name) = cols[0].strip_prefix(&prefix)
+            && valid_name(name)
+        {
+            rows.push(Entry {
+                name: name.into(),
+                created: cols[1].parse()?,
+                used: cols[2].parse()?,
+            });
+        }
+    }
+    rows.reverse();
+    Ok(rows)
 }
 
 #[cfg(test)]

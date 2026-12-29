@@ -1,6 +1,6 @@
 # ARK Server Nix
 
-Run ARK Survival Ascended's Windows dedicated server headlessly on Linux with Wine, systemd, a Rust CLI/TUI and per-map ZFS snapshots.
+Run ARK Survival Ascended's Windows dedicated server headlessly on Linux with Wine, systemd, Rust CLI/TUI, an optional Elm LAN dashboard and per-map ZFS snapshots.
 
 ## NixOS
 
@@ -49,6 +49,23 @@ Run `arkctl watch` for read-only monitoring, or `sudo arkctl watch` for administ
 
 Disruptive actions ask for confirmation, name affected resources and count connected players. Unknown counts remain explicit. An update stops all maps concurrently, waits for shutdown, updates once and starts them in order after readiness. Failed update leaves maps stopped. CLI equivalents include `arkctl status`, `arkctl logs MAP`, `sudo arkctl start|stop|restart MAP|all` and `sudo arkctl snapshots list|save|cycle MAP`. Root is required for mutations.
 
+## LAN dashboard
+
+An optional Elm frontend provides world status, player counts, recent redacted logs, per-map/all-map start/stop/restart/save, update checks/upgrades, snapshot browsing and restore. It assumes a trusted LAN and has no logins. Disruptive controls still require explicit player-aware confirmation; long operations remain visible across page refreshes.
+
+```nix
+services.ark.web = {
+  enable = true;
+  listenAddress = "192.168.1.20";
+  port = 8080;
+  allowedOrigins = [ "http://192.168.1.20:8080" ];
+  openFirewall = true;
+  firewallInterfaces = [ "enp1s0" ]; # use this host's LAN interface
+};
+```
+
+The default is loopback with no firewall opening. Any client reaching the configured LAN listener can operate the controls. The HTTP service is unprivileged and uses a peer-checked local broker for the existing root operations; credentials and RCON stay private. Assets are built with pinned Elm dependencies and served locally. See [operations](docs/operations.md#lan-browser-controls) for origins, jobs, interrupted work and recovery limits. Packages `ark-web` and `ark-frontend` are separately available from the flake.
+
 ## Saves and recovery
 
 Default retention is one snapshot every **10minutes**,60frequent,48hourly,30daily and12monthly points. Configure `services.arkSnapshots.intervalMinutes` and `retention.{frequent,hourly,daily,monthly}`. Sanoid thins by age with minimum counts; older points can remain after downtime. No missed snapshots are backfilled. A running map receives SaveWorld first; the file must change, remain nonempty/stable and sync before snapshot creation. Failure skips creation and pruning for that cycle. UTC names are displayed.
@@ -65,13 +82,15 @@ Created from `github:disassembler/nix-templates/0593952dbaa081e37682ed2eb137290b
 nix develop
 cargo test
 cargo clippy --all-targets -- --deny warnings
+cargo test --features web
+cargo clippy --features web --all-targets -- --deny warnings
 nix fmt
 nix build
 nix flake check -L
 ```
 
-Checks include fmt, clippy, disabled-module evaluation, lifecycle sequencing/isolation/update failure, real-ZFS migration/retention/restore/failure guards/reboot and fresh-account/catalog-map bootstrap. VMs use fake game processes; no game installation or credentials ship in CI. See [verification](specs/001-extract-ark/verification.md) for observed results and limits.
+Checks include Rust/Elm formatting and tests, strict Clippy, browser interaction, disabled-module evaluation, HTTP/socket controls, lifecycle sequencing/isolation/update failure, real-ZFS migration/retention/API restore/failure guards/reboot and fresh-account/catalog-map bootstrap. VMs use fake game processes; no game installation or credentials ship in CI. See [extraction verification](specs/001-extract-ark/verification.md) and [Elm feature verification](specs/002-elm-control/verification.md) for observed results and limits.
 
-Known issue: first Wine-prefix initialization can fail once; systemd retries can overlap subsequent map startup, bypassing the intended sequential order on that failure path. Normal sequencing is VM-tested; retry hardening is deferred. Real game acceptance differs from VM checks. The new supervisor's requested-shutdown handling, production restore and post-extraction production reboot need separately approved acceptance checks. A web/API/Elm interface and a library split are future work, not part of this extraction.
+Known issue: first Wine-prefix initialization can fail once; systemd retries can overlap subsequent map startup, bypassing the intended sequential order on that failure path. Normal sequencing is VM-tested; retry hardening is deferred. Real game acceptance differs from VM checks. The new supervisor's requested-shutdown handling, production restore and post-extraction production reboot need separately approved acceptance checks. Concurrent startup during deployment is accepted; this frontend does not change it.
 
 License: Apache-2.0, following the Rust template. ARK, Steam and Wine retain their respective licenses; proprietary game files are not included.

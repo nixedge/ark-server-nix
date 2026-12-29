@@ -106,7 +106,7 @@
   };
   text = name: value: lib.nameValuePair "arkctl/${name}" {text = value;};
 in {
-  imports = [./ark-snapshots.nix];
+  imports = [./ark-snapshots.nix ./ark-web.nix];
   options.services.ark = {
     enable = lib.mkEnableOption "headless ARK Survival Ascended servers";
     package = lib.mkOption {
